@@ -15,6 +15,8 @@ const socialLinks = [
   { label: "Facebook", href: "https://www.facebook.com/np.dailydose" },
 ];
 
+const shopLinks = [{ label: "Brands", href: ROUTES.BRANDS }];
+
 const legalLinks = [
   { label: "Policies", href: ROUTES.POLICIES },
   { label: "Terms and Condition", href: ROUTES.TERMS },
@@ -41,7 +43,21 @@ export default function Footer() {
           </div>
 
           {/* Links */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-8">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-8">
+            {/* Shop */}
+            <div>
+              <h4 className={headingClass}>Shop</h4>
+              <ul className="flex flex-col gap-2.5 mt-3.75">
+                {shopLinks.map((item) => (
+                  <li key={item.label}>
+                    <Link href={item.href} className={linkClass}>
+                      {item.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
             {/* Social Media */}
             <div>
               <h4 className={headingClass}>Social Media</h4>

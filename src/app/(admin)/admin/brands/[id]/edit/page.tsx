@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useRef, useState, useEffect } from "react";
 import { useRouter, useParams } from "next/navigation";
@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { getErrorMessage, isBlank, validateImageFile } from "@/lib/forms/validation";
 import {
   Card,
   CardContent,
@@ -65,6 +66,10 @@ export default function EditBrandPage() {
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  // Double-submit guards: the ref blocks a click landing before re-render;
+  // `submitted` keeps the button disabled while the redirect is pending.
+  const submittingRef = useRef(false);
+  const [submitted, setSubmitted] = useState(false);
 
   const isLoading = isUpdating || isUploadingLogo || isDeletingLogo;
 
@@ -101,6 +106,14 @@ export default function EditBrandPage() {
   const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    // Reject files the server would refuse, before anything is sent.
+    const problem = validateImageFile(file);
+    if (problem) {
+      setError(problem);
+      e.target.value = "";
+      return;
+    }
+    setError("");
     setLogoFile(file);
     setLogoPreviewUrl(URL.createObjectURL(file));
   };
@@ -125,16 +138,18 @@ export default function EditBrandPage() {
     setError("");
     setSuccess("");
 
-    if (!formData.name) {
+    if (submittingRef.current || submitted) return;
+    if (isBlank(formData.name)) {
       setError("Brand name is required");
       return;
     }
 
+    submittingRef.current = true;
     try {
       await updateBrand({
         id: brandId,
         brand: {
-          name: formData.name,
+          name: formData.name.trim(),
           description: formData.description || undefined,
           metaTitle: formData.metaTitle || undefined,
           metaDescription: formData.metaDescription || undefined,
@@ -152,13 +167,16 @@ export default function EditBrandPage() {
         clearLogoFile();
       }
 
+      setSubmitted(true);
       setSuccess("Brand updated successfully! Redirecting...");
       setTimeout(() => {
         router.push(ROUTES.ADMIN_BRANDS);
       }, 1500);
-    } catch (err: any) {
+    } catch (err) {
       console.error("Update brand error:", err);
-      setError(err?.data?.message || "Failed to update brand");
+      setError(getErrorMessage(err, "Failed to update brand"));
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -480,7 +498,7 @@ export default function EditBrandPage() {
 
         {/* Submit Buttons */}
         <div className="flex gap-4 justify-end">
-          <Button type="submit" disabled={isLoading}>
+          <Button type="submit" disabled={isLoading || submitted}>
             {isUpdating
               ? "Updating Brand..."
               : isUploadingLogo

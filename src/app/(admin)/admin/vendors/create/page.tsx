@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import ProtectedRoute from "@/components/auth/ProtectedRoute";
@@ -22,6 +22,11 @@ import { ArrowLeft, AlertCircle, Loader2 } from "lucide-react";
 export default function CreateVendorPage() {
   const router = useRouter();
   const [createVendor, { isLoading }] = useCreateVendorMutation();
+
+  // Double-submit guards: the ref blocks a click landing before re-render;
+  // `submitted` keeps the button disabled while the redirect is pending.
+  const submittingRef = useRef(false);
+  const [submitted, setSubmitted] = useState(false);
   // Only unassigned brands can be given to a new vendor.
   const { data: brandsData } = useGetAdminBrandsQuery({ ownerId: "null" });
   const allBrands = brandsData?.data ?? [];
@@ -46,27 +51,32 @@ export default function CreateVendorPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || submitted) return;
     setError("");
-    if (!form.email || !form.password || !form.companyName) {
+    if (!form.email.trim() || !form.password || !form.companyName.trim()) {
       setError("Email, password, and company name are required.");
       return;
     }
+    submittingRef.current = true;
     try {
       await createVendor({
-        email: form.email,
+        email: form.email.trim(),
         password: form.password,
-        companyName: form.companyName,
+        companyName: form.companyName.trim(),
         firstName: form.firstName || undefined,
         lastName: form.lastName || undefined,
         phone: form.phone || undefined,
         brandIds: selectedBrandIds.length > 0 ? selectedBrandIds : undefined,
       }).unwrap();
+      setSubmitted(true);
       router.push(ROUTES.ADMIN_VENDORS);
     } catch (err: unknown) {
       const message =
         (err as { data?: { message?: string } })?.data?.message ||
         "Failed to create vendor.";
       setError(message);
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -183,7 +193,7 @@ export default function CreateVendorPage() {
                     Cancel
                   </Button>
                 </Link>
-                <Button type="submit" disabled={isLoading}>
+                <Button type="submit" disabled={isLoading || submitted}>
                   {isLoading && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
                   Create Vendor
                 </Button>

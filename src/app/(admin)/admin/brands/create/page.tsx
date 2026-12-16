@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -9,6 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { getErrorMessage, isBlank, validateImageFile } from "@/lib/forms/validation";
 import {
   Card,
   CardContent,
@@ -48,6 +49,10 @@ export default function CreateBrandPage() {
   // Error & Success states
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  // Double-submit guards: the ref blocks a click landing before re-render;
+  // `submitted` keeps the button disabled while the redirect is pending.
+  const submittingRef = useRef(false);
+  const [submitted, setSubmitted] = useState(false);
 
   const isLoading = isCreating || isUploadingLogo;
 
@@ -68,6 +73,14 @@ export default function CreateBrandPage() {
   const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    // Reject files the server would refuse, before anything is sent.
+    const problem = validateImageFile(file);
+    if (problem) {
+      setError(problem);
+      e.target.value = "";
+      return;
+    }
+    setError("");
     setLogoFile(file);
     setLogoPreviewUrl(URL.createObjectURL(file));
   };
@@ -83,14 +96,16 @@ export default function CreateBrandPage() {
     setError("");
     setSuccess("");
 
-    if (!formData.name) {
+    if (submittingRef.current || submitted) return;
+    if (isBlank(formData.name)) {
       setError("Brand name is required");
       return;
     }
 
+    submittingRef.current = true;
     try {
       const result = await createBrand({
-        name: formData.name,
+        name: formData.name.trim(),
         description: formData.description || undefined,
         metaTitle: formData.metaTitle || undefined,
         metaDescription: formData.metaDescription || undefined,
@@ -98,20 +113,39 @@ export default function CreateBrandPage() {
         isActive: formData.isActive,
       }).unwrap();
 
+      // The brand now exists: from here on, never allow a resubmit (it would
+      // create a duplicate).
+      setSubmitted(true);
+
       // Upload logo if a file was selected
       if (logoFile && result.data?.id) {
-        const fd = new FormData();
-        fd.append("logo", logoFile);
-        await uploadBrandLogo({ id: result.data.id, body: fd }).unwrap();
+        try {
+          const fd = new FormData();
+          fd.append("logo", logoFile);
+          await uploadBrandLogo({ id: result.data.id, body: fd }).unwrap();
+        } catch (logoErr) {
+          setError(
+            `Brand was created, but the logo upload failed (${getErrorMessage(
+              logoErr,
+              "unknown error"
+            )}). Taking you to the brand's edit page to add it…`
+          );
+          setTimeout(() => {
+            router.push(`${ROUTES.ADMIN_BRANDS}/${result.data.id}/edit`);
+          }, 2500);
+          return;
+        }
       }
 
       setSuccess("Brand created successfully! Redirecting...");
       setTimeout(() => {
         router.push(ROUTES.ADMIN_BRANDS);
       }, 1500);
-    } catch (err: any) {
+    } catch (err) {
       console.error("Create brand error:", err);
-      setError(err?.data?.message || "Failed to create brand");
+      setError(getErrorMessage(err, "Failed to create brand"));
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -351,7 +385,7 @@ export default function CreateBrandPage() {
 
         {/* Submit Buttons */}
         <div className="flex gap-4 justify-end">
-          <Button type="submit" disabled={isLoading}>
+          <Button type="submit" disabled={isLoading || submitted}>
             {isCreating
               ? "Creating Brand..."
               : isUploadingLogo

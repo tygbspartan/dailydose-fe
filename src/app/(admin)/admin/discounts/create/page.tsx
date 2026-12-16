@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useCreateDiscountMutation } from "@/lib/redux/features/discounts/discountsApi";
 import {
@@ -28,6 +28,11 @@ export default function CreateDiscountPage() {
   const router = useRouter();
   const [createDiscount, { isLoading }] = useCreateDiscountMutation();
 
+  // Double-submit guards: the ref blocks a click landing before re-render;
+  // `submitted` keeps the button disabled while the redirect is pending.
+  const submittingRef = useRef(false);
+  const [submitted, setSubmitted] = useState(false);
+
   // Form state
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
@@ -49,7 +54,7 @@ export default function CreateDiscountPage() {
     }
 
     if (!code.trim()) {
-      newErrors.name = "Discount code is required";
+      newErrors.code = "Discount code is required";
     }
 
     if (code && !/^[A-Z0-9_-]+$/i.test(code)) {
@@ -93,15 +98,17 @@ export default function CreateDiscountPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || submitted) return;
 
     if (!validateForm()) {
       return;
     }
 
+    submittingRef.current = true;
     try {
       await createDiscount({
         name: name.trim(),
-        code: code.toUpperCase(),
+        code: code.trim().toUpperCase(),
         type,
         value: parseFloat(value),
         minPurchaseAmount: minPurchaseAmount
@@ -116,11 +123,14 @@ export default function CreateDiscountPage() {
         isActive,
       }).unwrap();
 
+      setSubmitted(true);
       alert("Discount created successfully!");
       router.push(ROUTES.ADMIN_DISCOUNTS);
     } catch (err: any) {
       console.error("Failed to create discount:", err);
       alert(err?.data?.message || "Failed to create discount");
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -413,7 +423,7 @@ export default function CreateDiscountPage() {
               Cancel
             </Button>
           </Link>
-          <Button type="submit" disabled={isLoading}>
+          <Button type="submit" disabled={isLoading || submitted}>
             {isLoading ? (
               <>
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />

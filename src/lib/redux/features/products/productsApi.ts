@@ -184,10 +184,11 @@ export const productsApi = createApi({
       providesTags: ['Products'],
     }),
 
-    // Create product
+    // Create product. Pass FormData (fields as JSON in "data" + "images"
+    // files) to create the product and its images in one atomic request.
     createProduct: builder.mutation<
       SingleProductResponse,
-      CreateProductRequest
+      CreateProductRequest | FormData
     >({
       query: (product) => ({
         url: API_ENDPOINTS.PRODUCTS,

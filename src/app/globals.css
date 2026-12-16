@@ -243,3 +243,63 @@
 .ddx-loader span:nth-child(1) { background: #fadcbc; animation-name: ddx-a; }
 .ddx-loader span:nth-child(2) { background: #584539; animation-name: ddx-b; }
 .ddx-loader span:nth-child(3) { background: #bf8f68; animation-name: ddx-c; }
+
+/* Product cards have no frame, so rows need more vertical breathing room
+   than columns. Placed last so it wins over the `gap` shorthands above. */
+.home-product-grid,
+.products-grid {
+  row-gap: 1.75rem;
+}
+@media (min-width: 1024px) {
+  .home-product-grid,
+  .products-grid {
+    row-gap: 2.5rem;
+  }
+}
+
+/* Product card hover lift (as on 361 Gadgets): the image and text rise
+   together, and a soft shadow spreads beneath the image, as if picked up off
+   the page. No panel behind the card. Only on devices that can hover. */
+.card-lift,
+.card-lift-img {
+  transition:
+    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (hover: hover) and (min-width: 1024px) {
+  .card-lift:hover {
+    transform: translateY(-10px);
+  }
+  .card-lift:hover .card-lift-img {
+    box-shadow:
+      0 10px 16px -8px rgb(0 0 0 / 0.12),
+      0 28px 48px -14px rgb(0 0 0 / 0.26);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-lift:hover {
+    transform: none;
+  }
+}
+
+/* Brand tile hover lift (as on 361 Gadgets): the tile rises and a soft, wide
+   shadow spreads beneath it, as if picked up off the page. */
+.tile-lift {
+  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.04), 0 1px 3px 0 rgb(0 0 0 / 0.06);
+  transition:
+    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (hover: hover) {
+  .tile-lift:hover {
+    transform: translateY(-10px);
+    box-shadow:
+      0 10px 16px -8px rgb(0 0 0 / 0.12),
+      0 28px 48px -14px rgb(0 0 0 / 0.26);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile-lift:hover {
+    transform: none;
+  }
+}

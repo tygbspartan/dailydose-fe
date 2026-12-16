@@ -129,6 +129,37 @@ export const getBrandsList = cache(
   }
 );
 
+export interface BrandListItem {
+  id: number;
+  name: string;
+  slug: string;
+  logoUrl: string | null;
+  productCount?: number;
+}
+
+/** Every active brand, A–Z, for the /brands page. */
+export const getAllBrands = cache(async (): Promise<BrandListItem[]> => {
+  try {
+    const base = await serverApiBase();
+    const res = await fetch(`${base}/brands?isActive=true`, {
+      next: { revalidate: 3600, tags: ["brands"] },
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    return ((json?.data ?? []) as BrandListItem[])
+      .map((b) => ({
+        id: b.id,
+        name: b.name,
+        slug: b.slug,
+        logoUrl: b.logoUrl ?? null,
+        productCount: b.productCount,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+  } catch {
+    return [];
+  }
+});
+
 const EMPTY_PAGE: ProductsPage = {
   data: [],
   pagination: { page: 1, limit: 12, total: 0, totalPages: 0 },

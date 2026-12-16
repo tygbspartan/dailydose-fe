@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter, useParams } from "next/navigation";
 import {
   useGetCategoriesQuery,
@@ -31,6 +31,11 @@ export default function EditCategoryPage() {
     useGetCategoryByIdQuery(categoryId);
   const [updateCategory, { isLoading: isUpdating }] =
     useUpdateCategoryMutation();
+
+  // Double-submit guards: the ref blocks a click landing before re-render;
+  // `submitted` keeps the button disabled while the redirect is pending.
+  const submittingRef = useRef(false);
+  const [submitted, setSubmitted] = useState(false);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -120,11 +125,12 @@ export default function EditCategoryPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || submitted) return;
     setError("");
     setSuccess("");
 
     // Validation
-    if (!formData.name) {
+    if (!formData.name.trim()) {
       setError("Category name is required");
       return;
     }
@@ -143,9 +149,10 @@ export default function EditCategoryPage() {
       return;
     }
 
+    submittingRef.current = true;
     try {
       const categoryUpdateData = {
-        name: formData.name,
+        name: formData.name.trim(),
         description: formData.description || undefined,
         seoDescription: formData.seoDescription || undefined,
         parentId: formData.parentId ? parseInt(formData.parentId) : undefined,
@@ -157,6 +164,7 @@ export default function EditCategoryPage() {
         id: categoryId,
         category: categoryUpdateData,
       }).unwrap();
+      setSubmitted(true);
       setSuccess("Category updated successfully! Redirecting...");
 
       setTimeout(() => {
@@ -165,6 +173,8 @@ export default function EditCategoryPage() {
     } catch (err: any) {
       console.error("Update category error:", err);
       setError(err?.data?.message || "Failed to update category");
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -402,7 +412,7 @@ export default function EditCategoryPage() {
 
         {/* Submit Buttons */}
         <div className="flex gap-4 justify-end">
-          <Button type="submit" disabled={isUpdating} className="">
+          <Button type="submit" disabled={isUpdating || submitted} className="">
             {isUpdating ? "Updating Category..." : "Update Category"}
           </Button>
           <Link href={ROUTES.ADMIN_CATEGORIES} className="">

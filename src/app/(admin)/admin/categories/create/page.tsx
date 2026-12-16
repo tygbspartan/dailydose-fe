@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   useGetCategoriesQuery,
@@ -152,6 +152,11 @@ export default function CreateCategoryPage() {
   const { data: categoriesData } = useGetCategoriesQuery();
   const [createTree, { isLoading }] = useCreateCategoryTreeMutation();
 
+  // Double-submit guards: the ref blocks a click landing before re-render;
+  // `submitted` keeps the button disabled while the redirect is pending.
+  const submittingRef = useRef(false);
+  const [submitted, setSubmitted] = useState(false);
+
   const [mode, setMode] = useState<"new" | "existing">("new");
   const [parentId, setParentId] = useState<number | null>(null);
   const [roots, setRoots] = useState<BuilderNode[]>(() => [makeNode()]);
@@ -197,6 +202,7 @@ export default function CreateCategoryPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || submitted) return;
     setError("");
     setSuccess("");
 
@@ -213,17 +219,21 @@ export default function CreateCategoryPage() {
       return;
     }
 
+    submittingRef.current = true;
     try {
       const res = await createTree({
         parentId: mode === "existing" ? parentId : null,
         nodes: toPayload(roots),
       }).unwrap();
+      setSubmitted(true);
       setSuccess(
         `${res.data.length} categor${res.data.length === 1 ? "y" : "ies"} created! Redirecting…`
       );
       setTimeout(() => router.push(ROUTES.ADMIN_CATEGORIES), 1200);
     } catch (err: any) {
       setError(err?.data?.message || "Failed to create categories");
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -408,7 +418,7 @@ export default function CreateCategoryPage() {
               Cancel
             </Button>
           </Link>
-          <Button type="submit" disabled={isLoading}>
+          <Button type="submit" disabled={isLoading || submitted}>
             {isLoading ? "Creating…" : "Create Categories"}
           </Button>
         </div>

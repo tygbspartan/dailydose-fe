@@ -21,14 +21,14 @@ export default function HeroSlider() {
     return () => clearInterval(timer);
   }, [slides.length]);
 
-  if (isLoading) return <Spinner className="h-50 md:h-100 lg:h-150" />;
+  if (isLoading) return <Spinner className="h-62.5 md:h-125 lg:h-175" />;
   if (slides.length === 0) return null;
 
   // Single slide — static banner, no controls
   if (slides.length === 1) {
     const slide = slides[0];
     const inner = (
-      <div className="relative w-full h-50 md:h-100 lg:h-150 bg-gray-100 overflow-hidden">
+      <div className="relative w-full h-62.5 md:h-125 lg:h-175 bg-gray-100 overflow-hidden">
         <Image
           src={slide.imageUrl}
           alt={slide.altText ?? "Banner"}
@@ -48,7 +48,7 @@ export default function HeroSlider() {
     setCurrentSlide((prev) => (prev + 1) % slides.length);
 
   return (
-    <div className="relative w-full h-50 md:h-100 lg:h-150 bg-gray-100 rounded-lg overflow-hidden group">
+    <div className="relative w-full h-62.5 md:h-125 lg:h-175 bg-gray-100 rounded-lg overflow-hidden group">
       {slides.map((slide, index) => {
         const inner = (
           <div className="relative w-full h-full">

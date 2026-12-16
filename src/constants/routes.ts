@@ -24,6 +24,7 @@ export const ROUTES = {
   PRODUCT: `/product`,
   CATEGORY: "/category",
   BRAND: "/brand",
+  BRANDS: "/brands",
   CART: "/cart",
   CHECKOUT: "/checkout",
   ORDER_CONFIRMATION: "/order-confirmation",

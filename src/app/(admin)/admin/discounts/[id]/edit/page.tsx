@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   useGetDiscountQuery,
@@ -36,6 +36,11 @@ export default function EditDiscountPage() {
     useGetDiscountQuery(discountId);
   const [updateDiscount, { isLoading: isUpdating }] =
     useUpdateDiscountMutation();
+
+  // Double-submit guards: the ref blocks a click landing before re-render;
+  // `submitted` keeps the button disabled while the redirect is pending.
+  const submittingRef = useRef(false);
+  const [submitted, setSubmitted] = useState(false);
 
   // Form state
   const [name, setName] = useState<string>("");
@@ -118,7 +123,9 @@ export default function EditDiscountPage() {
       newErrors.name = "Discount name is required";
     }
 
-    if (code && !/^[A-Z0-9_-]+$/i.test(code)) {
+    if (!code.trim()) {
+      newErrors.code = "Discount code is required";
+    } else if (!/^[A-Z0-9_-]+$/i.test(code.trim())) {
       newErrors.code =
         "Code can only contain letters, numbers, hyphens, and underscores";
     }
@@ -159,17 +166,19 @@ export default function EditDiscountPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || submitted) return;
 
     if (!validateForm()) {
       return;
     }
 
+    submittingRef.current = true;
     try {
       await updateDiscount({
         id: discountId,
         data: {
           name: name.trim(),
-          code: code.trim() ? code.toUpperCase() : undefined,
+          code: code.trim().toUpperCase(),
           type,
           value: parseFloat(value),
           minPurchaseAmount: minPurchaseAmount
@@ -185,11 +194,14 @@ export default function EditDiscountPage() {
         },
       }).unwrap();
 
+      setSubmitted(true);
       alert("Discount updated successfully!");
       router.push(ROUTES.ADMIN_DISCOUNTS);
     } catch (err: any) {
       console.error("Failed to update discount:", err);
       alert(err?.data?.message || "Failed to update discount");
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -506,7 +518,7 @@ export default function EditDiscountPage() {
               Cancel
             </Button>
           </Link>
-          <Button type="submit" disabled={isUpdating}>
+          <Button type="submit" disabled={isUpdating || submitted}>
             {isUpdating ? (
               <>
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />

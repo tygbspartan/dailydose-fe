@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter, useParams } from "next/navigation";
 import {
   useGetProductByIdQuery,
@@ -12,6 +12,12 @@ import { useGetAdminBrandsQuery } from "@/lib/redux/features/brands/brandsApi";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FieldError } from "@/components/ui/field-error";
+import {
+  getErrorMessage,
+  isBlank,
+  validateImageFile,
+} from "@/lib/forms/validation";
 import {
   Card,
   CardContent,
@@ -101,6 +107,17 @@ export default function EditProductPage() {
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const submittingRef = useRef(false);
+  const [submitted, setSubmitted] = useState(false);
+
+  const clearFieldError = (field: string) =>
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
 
   useEffect(() => {
     if (!productData?.data) return;
@@ -153,6 +170,7 @@ export default function EditProductPage() {
     >
   ) => {
     const { name, value, type } = e.target;
+    clearFieldError(name);
     if (type === "checkbox") {
       const checked = (e.target as HTMLInputElement).checked;
       setFormData((prev) => ({ ...prev, [name]: checked }));
@@ -174,7 +192,20 @@ export default function EditProductPage() {
   // ── Image handlers ────────────────────────────────────────────────────────
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const incoming = Array.from(e.target.files ?? []);
+    const selected = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (selected.length === 0) return;
+
+    // Reject files the server would refuse, before anything is sent.
+    const problems = selected
+      .map(validateImageFile)
+      .filter((m): m is string => m !== null);
+    const incoming = selected.filter((f) => validateImageFile(f) === null);
+    if (problems.length > 0) {
+      setFieldErrors((prev) => ({ ...prev, images: problems.join(". ") }));
+    } else {
+      clearFieldError("images");
+    }
     if (incoming.length === 0) return;
     setImageFiles((prev) => {
       // A new staged file is primary only if there are no existing images and
@@ -190,7 +221,6 @@ export default function EditProductPage() {
         })),
       ];
     });
-    e.target.value = "";
   };
 
   // Set an existing server image as primary; clear primary on all staged files
@@ -268,24 +298,67 @@ export default function EditProductPage() {
 
   // ── Submit ────────────────────────────────────────────────────────────────
 
+  // Returns a map of field -> message; empty when the form is valid.
+  const validate = (): Record<string, string> => {
+    const errs: Record<string, string> = {};
+    const num = (v: string) => (String(v ?? "").trim() === "" ? NaN : Number(v));
+
+    if (isBlank(formData.name)) errs.name = "Product name is required";
+    if (isBlank(formData.longDescription))
+      errs.longDescription = "Long description is required";
+    if (isBlank(formData.sku)) errs.sku = "SKU is required";
+    if (!formData.brandId) errs.brandId = "Please select a brand";
+    if (!formData.categoryId) errs.categoryId = "Please select a category";
+
+    const price = num(formData.price);
+    if (!Number.isFinite(price) || price <= 0)
+      errs.price = "Selling price must be greater than 0";
+
+    const cost = num(formData.costPrice);
+    if (!Number.isFinite(cost) || cost < 0)
+      errs.costPrice = "Cost price is required and cannot be negative";
+
+    if (String(formData.originalPrice ?? "").trim() !== "") {
+      const original = num(formData.originalPrice);
+      if (!Number.isFinite(original) || original < 0)
+        errs.originalPrice = "Original price cannot be negative";
+    }
+
+    const stock = num(formData.stockQuantity);
+    if (!Number.isInteger(stock) || stock < 0)
+      errs.stockQuantity = "Stock quantity must be a whole number of 0 or more";
+
+    if (String(formData.lowStockThreshold ?? "").trim() !== "") {
+      const threshold = num(formData.lowStockThreshold);
+      if (!Number.isInteger(threshold) || threshold < 0)
+        errs.lowStockThreshold = "Must be a whole number of 0 or more";
+    }
+
+    if (images.length === 0 && imageFiles.length === 0)
+      errs.images = "Please add at least one product image";
+
+    return errs;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || submitted) return;
     setError("");
     setSuccess("");
 
-    if (!formData.name || !formData.price || !formData.stockQuantity) {
-      setError(
-        "Please fill in all required fields (Name, Price, Stock Quantity)"
-      );
-      return;
-    }
-    if (images.length === 0 && imageFiles.length === 0) {
-      setError("Please add at least one product image");
+    const errs = validate();
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      setError("Please fix the highlighted fields before saving.");
+      window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
 
+    submittingRef.current = true;
     try {
-      // Step 1: Upload staged files and collect their resulting LocalImages
+      // Step 1: Upload staged files. Each uploaded file moves out of the
+      // staged list straight away, so a retry after a later failure never
+      // uploads (and attaches) the same image twice.
       const uploadedImages: LocalImage[] = [];
       for (const staged of imageFiles) {
         const fd = new FormData();
@@ -294,12 +367,15 @@ export default function EditProductPage() {
           id: productId,
           body: fd,
         }).unwrap();
-        uploadedImages.push({
+        const uploaded: LocalImage = {
           imageUrl: result.data.imageUrl,
           altText: "",
           isPrimary: staged.isPrimary,
           displayOrder: 0,
-        });
+        };
+        uploadedImages.push(uploaded);
+        setImageFiles((prev) => prev.filter((f) => f !== staged));
+        setImages((prev) => [...prev, uploaded]);
       }
 
       // Step 2: Combine existing + newly uploaded, re-index displayOrder
@@ -315,24 +391,20 @@ export default function EditProductPage() {
       }
 
       const payload = {
-        name: formData.name,
-        longDescription: formData.longDescription || undefined,
+        name: formData.name.trim(),
+        longDescription: formData.longDescription.trim(),
         price: parseFloat(formData.price),
         originalPrice: formData.originalPrice
           ? parseFloat(formData.originalPrice)
           : undefined,
-        costPrice: formData.costPrice
-          ? parseFloat(formData.costPrice)
-          : undefined,
+        costPrice: parseFloat(formData.costPrice),
         stockQuantity: parseInt(formData.stockQuantity),
         lowStockThreshold: formData.lowStockThreshold
           ? parseInt(formData.lowStockThreshold)
           : undefined,
-        sku: formData.sku || undefined,
-        brandId: formData.brandId ? parseInt(formData.brandId) : undefined,
-        categoryId: formData.categoryId
-          ? parseInt(formData.categoryId)
-          : undefined,
+        sku: formData.sku.trim(),
+        brandId: parseInt(formData.brandId),
+        categoryId: parseInt(formData.categoryId),
         isActive: formData.isActive,
         isFeatured: formData.isFeatured,
         homepageFeature: formData.homepageFeature,
@@ -377,16 +449,14 @@ export default function EditProductPage() {
         );
       }
 
+      setSubmitted(true);
       setSuccess("Product updated successfully! Redirecting...");
       setTimeout(() => router.push(ROUTES.ADMIN_PRODUCTS), 1500);
-    } catch (err: any) {
-      const message =
-        err?.data?.message ||
-        err?.data?.error ||
-        err?.error ||
-        err?.message ||
-        "Failed to update product";
-      setError(message);
+    } catch (err) {
+      setError(getErrorMessage(err, "Failed to update product"));
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -437,7 +507,7 @@ export default function EditProductPage() {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} noValidate className="space-y-6">
         {error && (
           <div className="flex items-start gap-2 p-4 rounded-md bg-primary/5 border border-primary/20">
             <AlertCircle className="h-5 w-5 text-primary mt-0.5 shrink-0" />
@@ -470,10 +540,13 @@ export default function EditProductPage() {
                 placeholder="e.g., COSRX Advanced Snail 96 Mucin Power Essence"
                 required
               />
+              <FieldError message={fieldErrors.name} />
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="longDescription">Long Description</Label>
+              <Label htmlFor="longDescription">
+                Long Description<span className="-ml-1.5 text-primary">*</span>
+              </Label>
               <textarea
                 id="longDescription"
                 name="longDescription"
@@ -482,11 +555,14 @@ export default function EditProductPage() {
                 placeholder="Detailed product description..."
                 className="w-full min-h-30 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary"
               />
+              <FieldError message={fieldErrors.longDescription} />
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="sku">SKU</Label>
+                <Label htmlFor="sku">
+                  SKU<span className="-ml-1.5 text-primary">*</span>
+                </Label>
                 <Input
                   id="sku"
                   name="sku"
@@ -494,6 +570,7 @@ export default function EditProductPage() {
                   onChange={handleInputChange}
                   placeholder="e.g., COSRX-SNL-96"
                 />
+                <FieldError message={fieldErrors.sku} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="countryOfOrigin">Country of Origin</Label>
@@ -509,7 +586,9 @@ export default function EditProductPage() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="brandId">Brand</Label>
+                <Label htmlFor="brandId">
+                  Brand<span className="-ml-1.5 text-primary">*</span>
+                </Label>
                 <select
                   id="brandId"
                   name="brandId"
@@ -524,6 +603,7 @@ export default function EditProductPage() {
                     </option>
                   ))}
                 </select>
+                <FieldError message={fieldErrors.brandId} />
                 {!superadmin && (brandsData?.data.length ?? 0) === 0 && (
                   <p className="text-xs text-amber-600">
                     No brands are assigned to you yet. The platform admin must
@@ -532,7 +612,9 @@ export default function EditProductPage() {
                 )}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="categoryId">Category</Label>
+                <Label htmlFor="categoryId">
+                  Category<span className="-ml-1.5 text-primary">*</span>
+                </Label>
                 <select
                   id="categoryId"
                   name="categoryId"
@@ -549,6 +631,7 @@ export default function EditProductPage() {
                       </option>
                     ))}
                 </select>
+                <FieldError message={fieldErrors.categoryId} />
                 <p className="text-xs text-muted-foreground">
                   Only product-level categories (level 3) are shown
                 </p>
@@ -579,6 +662,7 @@ export default function EditProductPage() {
                   placeholder="1500"
                   required
                 />
+                <FieldError message={fieldErrors.price} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="originalPrice">Original Price (Rs)</Label>
@@ -591,9 +675,12 @@ export default function EditProductPage() {
                   onChange={handleInputChange}
                   placeholder="2000"
                 />
+                <FieldError message={fieldErrors.originalPrice} />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="costPrice">Cost Price (Rs)</Label>
+                <Label htmlFor="costPrice">
+                  Cost Price (Rs)<span className="-ml-1.5 text-primary">*</span>
+                </Label>
                 <Input
                   id="costPrice"
                   name="costPrice"
@@ -603,6 +690,7 @@ export default function EditProductPage() {
                   onChange={handleInputChange}
                   placeholder="1000"
                 />
+                <FieldError message={fieldErrors.costPrice} />
               </div>
             </div>
           </CardContent>
@@ -629,6 +717,7 @@ export default function EditProductPage() {
                   placeholder="100"
                   required
                 />
+                <FieldError message={fieldErrors.stockQuantity} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="lowStockThreshold">Low Stock Threshold</Label>
@@ -640,6 +729,7 @@ export default function EditProductPage() {
                   onChange={handleInputChange}
                   placeholder="10"
                 />
+                <FieldError message={fieldErrors.lowStockThreshold} />
               </div>
             </div>
           </CardContent>
@@ -681,6 +771,7 @@ export default function EditProductPage() {
                 onChange={handleImageChange}
               />
             </div>
+            <FieldError message={fieldErrors.images} />
 
             {/* Existing server images */}
             {images.length > 0 && (
@@ -983,7 +1074,7 @@ export default function EditProductPage() {
 
         {/* Submit */}
         <div className="flex gap-4 justify-end">
-          <Button type="submit" disabled={isUpdating || isUploadingImage}>
+          <Button type="submit" disabled={isUpdating || isUploadingImage || submitted}>
             {isUpdating || isUploadingImage ? (
               <>
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />

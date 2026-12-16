@@ -1,10 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   useCreateProductMutation,
-  useUploadProductImageMutation,
 } from "@/lib/redux/features/products/productsApi";
 import { useGetCategoriesQuery } from "@/lib/redux/features/categories/categoriesApi";
 import { useGetAdminBrandsQuery } from "@/lib/redux/features/brands/brandsApi";
@@ -13,6 +12,12 @@ import { isSuper } from "@/constants/roles";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FieldError } from "@/components/ui/field-error";
+import {
+  getErrorMessage,
+  isBlank,
+  validateImageFile,
+} from "@/lib/forms/validation";
 import {
   Card,
   CardContent,
@@ -48,10 +53,13 @@ export default function CreateProductPage() {
   const superadmin = useAppSelector((state) => isSuper(state.auth.user?.role));
   const router = useRouter();
   const [createProduct, { isLoading: isCreating }] = useCreateProductMutation();
-  const [uploadProductImage, { isLoading: isUploadingImages }] =
-    useUploadProductImageMutation();
 
-  const isLoading = isCreating || isUploadingImages;
+  // Guards against double submits: the ref blocks a second click that lands
+  // before React re-renders; `submitted` keeps the button disabled after
+  // success while the redirect is pending.
+  const submittingRef = useRef(false);
+  const [submitted, setSubmitted] = useState(false);
+  const isLoading = isCreating || submitted;
 
   const { data: categoriesData } = useGetCategoriesQuery();
   const { data: brandsData } = useGetAdminBrandsQuery();
@@ -87,6 +95,15 @@ export default function CreateProductPage() {
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const clearFieldError = (field: string) =>
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
 
   const handleInputChange = (
     e: React.ChangeEvent<
@@ -94,6 +111,7 @@ export default function CreateProductPage() {
     >
   ) => {
     const { name, value, type } = e.target;
+    clearFieldError(name);
     if (type === "checkbox") {
       const checked = (e.target as HTMLInputElement).checked;
       setFormData((prev) => ({ ...prev, [name]: checked }));
@@ -103,7 +121,20 @@ export default function CreateProductPage() {
   };
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const incoming = Array.from(e.target.files ?? []);
+    const selected = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (selected.length === 0) return;
+
+    // Reject files the server would refuse, before anything is sent.
+    const problems = selected
+      .map(validateImageFile)
+      .filter((m): m is string => m !== null);
+    const incoming = selected.filter((f) => validateImageFile(f) === null);
+    if (problems.length > 0) {
+      setFieldErrors((prev) => ({ ...prev, images: problems.join(". ") }));
+    } else {
+      clearFieldError("images");
+    }
     if (incoming.length === 0) return;
     setImageFiles((prev) => {
       const newEntries: StagedFile[] = incoming.map((file, i) => ({
@@ -112,7 +143,6 @@ export default function CreateProductPage() {
       }));
       return [...prev, ...newEntries];
     });
-    e.target.value = "";
   };
 
   const setPrimaryImage = (index: number) => {
@@ -157,82 +187,112 @@ export default function CreateProductPage() {
     });
   };
 
+  // Returns a map of field -> message; empty when the form is valid.
+  const validate = (): Record<string, string> => {
+    const errs: Record<string, string> = {};
+    const num = (v: string) => (v.trim() === "" ? NaN : Number(v));
+
+    if (isBlank(formData.name)) errs.name = "Product name is required";
+    if (isBlank(formData.longDescription))
+      errs.longDescription = "Long description is required";
+    if (isBlank(formData.sku)) errs.sku = "SKU is required";
+    if (!formData.brandId) errs.brandId = "Please select a brand";
+    if (!formData.categoryId) errs.categoryId = "Please select a category";
+
+    const price = num(formData.price);
+    if (!Number.isFinite(price) || price <= 0)
+      errs.price = "Selling price must be greater than 0";
+
+    const cost = num(formData.costPrice);
+    if (!Number.isFinite(cost) || cost < 0)
+      errs.costPrice = "Cost price is required and cannot be negative";
+
+    if (formData.originalPrice.trim() !== "") {
+      const original = num(formData.originalPrice);
+      if (!Number.isFinite(original) || original < 0)
+        errs.originalPrice = "Original price cannot be negative";
+    }
+
+    const stock = num(formData.stockQuantity);
+    if (!Number.isInteger(stock) || stock < 0)
+      errs.stockQuantity = "Stock quantity must be a whole number of 0 or more";
+
+    if (formData.lowStockThreshold.trim() !== "") {
+      const threshold = num(formData.lowStockThreshold);
+      if (!Number.isInteger(threshold) || threshold < 0)
+        errs.lowStockThreshold = "Must be a whole number of 0 or more";
+    }
+
+    if (imageFiles.length === 0)
+      errs.images = "Please add at least one product image";
+
+    return errs;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || submitted) return;
     setError("");
     setSuccess("");
 
-    if (
-      !formData.name ||
-      !formData.price ||
-      !formData.costPrice ||
-      !formData.stockQuantity ||
-      !formData.longDescription ||
-      !formData.sku
-    ) {
-      setError(
-        "Please fill in all required fields (Name, Price, Cost Price, Stock Quantity, Long Description, SKU)"
-      );
-      return;
-    }
-    if (!formData.brandId || !formData.categoryId) {
-      setError("Please select a Brand and Category");
-      return;
-    }
-    if (imageFiles.length === 0) {
-      setError("Please add at least one product image");
+    const errs = validate();
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      setError("Please fix the highlighted fields before creating the product.");
+      window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
 
+    submittingRef.current = true;
     try {
-      // Step 1: Create the product
-      const created = await createProduct({
-        name: formData.name,
-        longDescription: formData.longDescription,
+      // One request creates the product and its images together: if anything
+      // fails, nothing is created, so retrying can never produce duplicates.
+      const primaryImageIndex = Math.max(
+        0,
+        imageFiles.findIndex((f) => f.isPrimary)
+      );
+      const payload = {
+        name: formData.name.trim(),
+        longDescription: formData.longDescription.trim(),
         price: parseFloat(formData.price),
         originalPrice: formData.originalPrice
           ? parseFloat(formData.originalPrice)
           : undefined,
         costPrice: parseFloat(formData.costPrice),
         stockQuantity: parseInt(formData.stockQuantity),
-        lowStockThreshold: parseInt(formData.lowStockThreshold),
-        sku: formData.sku,
+        lowStockThreshold: formData.lowStockThreshold
+          ? parseInt(formData.lowStockThreshold)
+          : undefined,
+        sku: formData.sku.trim(),
         brandId: parseInt(formData.brandId),
         categoryId: parseInt(formData.categoryId),
-        countryOfOrigin: formData.countryOfOrigin || undefined,
+        countryOfOrigin: formData.countryOfOrigin.trim() || undefined,
         isActive: formData.isActive,
         isFeatured: formData.isFeatured,
         homepageFeature: formData.homepageFeature,
         skinType: formData.skinType.length > 0 ? formData.skinType : undefined,
-        skinConcern: formData.skinConcern.length > 0 ? formData.skinConcern : undefined,
-        metaTitle: formData.metaTitle || undefined,
-        metaDescription: formData.metaDescription || undefined,
+        skinConcern:
+          formData.skinConcern.length > 0 ? formData.skinConcern : undefined,
+        metaTitle: formData.metaTitle.trim() || undefined,
+        metaDescription: formData.metaDescription.trim() || undefined,
         specifications: specifications.length > 0 ? specifications : undefined,
-      }).unwrap();
+        primaryImageIndex,
+      };
 
-      const productId = created.data.id;
+      const body = new FormData();
+      body.append("data", JSON.stringify(payload));
+      imageFiles.forEach((staged) => body.append("images", staged.file));
 
-      // Step 2: Upload primary image first (backend makes first upload primary),
-      // then the rest
-      const sorted = [...imageFiles].sort(
-        (a, b) => Number(b.isPrimary) - Number(a.isPrimary)
-      );
-      for (const staged of sorted) {
-        const fd = new FormData();
-        fd.append("image", staged.file);
-        await uploadProductImage({ id: productId, body: fd }).unwrap();
-      }
+      await createProduct(body).unwrap();
 
+      setSubmitted(true);
       setSuccess("Product created successfully! Redirecting...");
       setTimeout(() => router.push(ROUTES.ADMIN_PRODUCTS), 1500);
-    } catch (err: any) {
-      const message =
-        err?.data?.message ||
-        err?.data?.error ||
-        err?.error ||
-        err?.message ||
-        "Failed to create product";
-      setError(message);
+    } catch (err) {
+      setError(getErrorMessage(err, "Failed to create product"));
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -253,7 +313,7 @@ export default function CreateProductPage() {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} noValidate className="space-y-6">
         {error && (
           <div className="flex items-start gap-2 p-4 rounded-md bg-primary/5 border border-primary/20">
             <AlertCircle className="h-5 w-5 text-primary mt-0.5 shrink-0" />
@@ -286,6 +346,7 @@ export default function CreateProductPage() {
                 placeholder="e.g., COSRX Advanced Snail 96 Mucin Power Essence"
                 required
               />
+              <FieldError message={fieldErrors.name} />
             </div>
 
             <div className="space-y-2">
@@ -300,6 +361,7 @@ export default function CreateProductPage() {
                 placeholder="Detailed product description..."
                 className="w-full min-h-30 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary"
               />
+              <FieldError message={fieldErrors.longDescription} />
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -314,6 +376,7 @@ export default function CreateProductPage() {
                   onChange={handleInputChange}
                   placeholder="e.g., COSRX-SNL-96"
                 />
+              <FieldError message={fieldErrors.sku} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="countryOfOrigin">Country of Origin</Label>
@@ -346,6 +409,7 @@ export default function CreateProductPage() {
                     </option>
                   ))}
                 </select>
+              <FieldError message={fieldErrors.brandId} />
                 {!superadmin && (brandsData?.data.length ?? 0) === 0 && (
                   <p className="text-xs text-amber-600">
                     No brands are assigned to you yet. The platform admin must
@@ -373,6 +437,7 @@ export default function CreateProductPage() {
                       </option>
                     ))}
                 </select>
+              <FieldError message={fieldErrors.categoryId} />
                 <p className="text-xs text-muted-foreground">
                   Only product-level categories are shown
                 </p>
@@ -403,6 +468,7 @@ export default function CreateProductPage() {
                   placeholder="1500"
                   required
                 />
+              <FieldError message={fieldErrors.price} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="originalPrice">Original Price (Rs)</Label>
@@ -415,6 +481,7 @@ export default function CreateProductPage() {
                   onChange={handleInputChange}
                   placeholder="2000"
                 />
+              <FieldError message={fieldErrors.originalPrice} />
                 <p className="text-xs text-muted-foreground">
                   Set higher than price to show a crossed-out price
                 </p>
@@ -432,6 +499,7 @@ export default function CreateProductPage() {
                   onChange={handleInputChange}
                   placeholder="1000"
                 />
+              <FieldError message={fieldErrors.costPrice} />
               </div>
             </div>
           </CardContent>
@@ -458,6 +526,7 @@ export default function CreateProductPage() {
                   placeholder="100"
                   required
                 />
+              <FieldError message={fieldErrors.stockQuantity} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="lowStockThreshold">Low Stock Threshold</Label>
@@ -469,6 +538,7 @@ export default function CreateProductPage() {
                   onChange={handleInputChange}
                   placeholder="10"
                 />
+              <FieldError message={fieldErrors.lowStockThreshold} />
               </div>
             </div>
           </CardContent>
@@ -505,6 +575,7 @@ export default function CreateProductPage() {
                 onChange={handleImageChange}
               />
             </div>
+            <FieldError message={fieldErrors.images} />
 
             {/* Staged file list */}
             {imageFiles.length > 0 && (
@@ -761,7 +832,7 @@ export default function CreateProductPage() {
             {isLoading ? (
               <>
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                {isCreating ? "Creating Product..." : "Uploading Images..."}
+                {isCreating ? "Creating Product..." : "Redirecting..."}
               </>
             ) : (
               "Create Product"

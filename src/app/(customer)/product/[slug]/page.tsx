@@ -10,6 +10,9 @@ import ReviewCard from "@/components/productDetailPage/ReviewCard";
 import StarsStatic from "@/components/productDetailPage/StarsStatic";
 import ProductReviewsInteractive from "@/components/productDetailPage/ProductReviewsInteractive";
 import SimilarProducts from "@/components/productDetailPage/SimilarProducts";
+import ProductOverviewAccordion, {
+  type AccordionSection,
+} from "@/components/productDetailPage/ProductOverviewAccordion";
 
 // ── SEO metadata (shares the cached product fetch with the page) ──────────────
 export async function generateMetadata({
@@ -62,6 +65,28 @@ function buildChain(cat: CatNode | null | undefined) {
 }
 
 const fmt = (n: number) => `Rs. ${n.toLocaleString("en-NP")}`;
+
+// Specification keys that get their own accordion section instead of a row in
+// the Specifications table.
+const HOW_TO_USE_KEY = /^(how\s*to\s*use|directions?(\s*(of|for)\s*use)?|usage|application)$/i;
+const INGREDIENTS_KEY = /^(full\s*)?ingredients?(\s*list)?$/i;
+
+// Text with line breaks, or a bullet list when given several entries.
+function RichText({ value }: { value: string | string[] }) {
+  const items = (Array.isArray(value) ? value : [value])
+    .map((v) => v.trim())
+    .filter(Boolean);
+  if (items.length === 1) {
+    return <p className="whitespace-pre-line text-justify">{items[0]}</p>;
+  }
+  return (
+    <ul className="list-disc pl-5 space-y-1">
+      {items.map((item, i) => (
+        <li key={i}>{item}</li>
+      ))}
+    </ul>
+  );
+}
 
 export default async function ProductDetailPage({
   params,
@@ -116,7 +141,78 @@ export default async function ProductDetailPage({
     { name: product.name, url: productUrl },
   ]);
 
-  const specs = product.specifications ?? [];
+  const allSpecs = product.specifications ?? [];
+  const howToUseSpecs = allSpecs.filter((s) => HOW_TO_USE_KEY.test(s.key.trim()));
+  const ingredientSpecs = allSpecs.filter((s) => INGREDIENTS_KEY.test(s.key.trim()));
+  // Remaining specs stay in the Specifications table.
+  const specs = allSpecs.filter(
+    (s) => !howToUseSpecs.includes(s) && !ingredientSpecs.includes(s)
+  );
+
+  const howToUse: string[] = howToUseSpecs.length
+    ? howToUseSpecs.map((s) => s.value)
+    : product.howToUse ?? [];
+  const ingredients: string[] = ingredientSpecs.length
+    ? ingredientSpecs.map((s) => s.value)
+    : product.ingredients ?? [];
+
+  const linkValue =
+    "text-[#4B4B4B] hover:text-primary transition-colors w-fit";
+
+  // Each piece of product info is its own collapsible section.
+  const overviewSections: AccordionSection[] = [
+    ...(product.longDescription
+      ? [
+          {
+            id: "description",
+            title: "Description",
+            defaultOpen: true,
+            content: <RichText value={product.longDescription} />,
+          },
+        ]
+      : []),
+    ...(product.brand
+      ? [
+          {
+            id: "brand",
+            title: "Brand",
+            content: (
+              <Link href={`${ROUTES.BRAND}/${product.brand.slug}`} className={linkValue}>
+                {product.brand.name}
+              </Link>
+            ),
+          },
+        ]
+      : []),
+    ...(product.category
+      ? [
+          {
+            id: "product-type",
+            title: "Product Type",
+            content: (
+              <Link href={`${ROUTES.CATEGORY}/${product.category.slug}`} className={linkValue}>
+                {product.category.name}
+              </Link>
+            ),
+          },
+        ]
+      : []),
+    ...(product.countryOfOrigin
+      ? [
+          {
+            id: "country",
+            title: "Country of Origin",
+            content: <p>{product.countryOfOrigin}</p>,
+          },
+        ]
+      : []),
+    ...(howToUse.length
+      ? [{ id: "how-to-use", title: "How to Use", content: <RichText value={howToUse} /> }]
+      : []),
+    ...(ingredients.length
+      ? [{ id: "ingredients", title: "Ingredients", content: <RichText value={ingredients} /> }]
+      : []),
+  ];
 
   return (
     <div className="page-wrapper space-y-12.5">
@@ -133,13 +229,13 @@ export default async function ProductDetailPage({
       <div className="flex flex-col lg:flex-row gap-10 items-start">
         <ProductGallery images={product.images ?? []} name={product.name} />
 
-        <div className="w-full lg:w-[40%] flex flex-col gap-5 lg:gap-6.25">
+        <div className="w-full lg:w-1/2 flex flex-col gap-5 lg:gap-6.25">
           <p className="font-inter font-normal text-[14px] lg:text-base leading-none uppercase tracking-normal text-[#4B4B4B]">
             {stockLabel}
           </p>
 
           <div className="flex flex-col gap-1.5">
-            <h1 className="font-montserrat font-normal text-[18px] lg:text-2xl leading-tight text-black">
+            <h1 className="font-montserrat font-semibold text-[18px] lg:text-2xl leading-tight text-black">
               {product.name}
             </h1>
             <div className="flex items-center gap-2.5 flex-wrap">
@@ -165,49 +261,12 @@ export default async function ProductDetailPage({
             totalReviews={summary.totalReviews}
           />
 
-          {/* Product Overview */}
+          {/* Product Overview — each item (Description, Brand, …) collapses on its own */}
           <div className="flex flex-col gap-2.5">
             <p className="font-inter font-normal text-[14px] lg:text-base leading-none uppercase text-primary">
               Product Overview
             </p>
-            {product.brand && (
-              <div className="flex flex-col gap-1.25">
-                <p className="font-inter font-normal text-[14px] lg:text-base leading-none capitalize text-black">Brand</p>
-                <Link
-                  href={`${ROUTES.BRAND}/${product.brand.slug}`}
-                  className="font-inter font-normal text-[14px] lg:text-base leading-5 tracking-[0.02em] text-[#4B4B4B] hover:text-primary w-fit"
-                >
-                  {product.brand.name}
-                </Link>
-              </div>
-            )}
-            {product.category && (
-              <div className="flex flex-col gap-1.25">
-                <p className="font-inter font-normal text-[14px] lg:text-base leading-none capitalize text-black">Product Type</p>
-                <Link
-                  href={`${ROUTES.CATEGORY}/${product.category.slug}`}
-                  className="font-inter font-normal text-[14px] lg:text-base leading-5 tracking-[0.02em] text-[#4B4B4B] hover:text-primary w-fit"
-                >
-                  {product.category.name}
-                </Link>
-              </div>
-            )}
-            {product.countryOfOrigin && (
-              <div className="flex flex-col gap-1.25">
-                <p className="font-inter font-normal text-[14px] lg:text-base leading-none capitalize text-black">Country of Origin</p>
-                <p className="font-inter font-normal text-[14px] lg:text-base leading-5 tracking-[0.02em] text-justify text-[#4B4B4B]">
-                  {product.countryOfOrigin}
-                </p>
-              </div>
-            )}
-            {product.longDescription && (
-              <div className="flex flex-col gap-1.25">
-                <p className="font-inter font-normal text-[14px] lg:text-base leading-none capitalize text-black">Description</p>
-                <p className="font-inter font-normal text-[14px] lg:text-base leading-5 tracking-[0.02em] text-justify text-[#4B4B4B] whitespace-pre-line">
-                  {product.longDescription}
-                </p>
-              </div>
-            )}
+            <ProductOverviewAccordion sections={overviewSections} />
           </div>
         </div>
       </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef } from "react";
+import { validateImageFile } from "@/lib/forms/validation";
 import Image from "next/image";
 import {
   useGetAllHeroImagesQuery,
@@ -58,8 +59,12 @@ function HeroModal({ mode, image, onClose, onSuccess }: ModalProps) {
     setPreview(URL.createObjectURL(f));
   };
 
+  // Blocks a second click that lands before React re-renders.
+  const submittingRef = useRef(false);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError("");
 
     if (mode === "add" && !file) {
@@ -67,6 +72,15 @@ function HeroModal({ mode, image, onClose, onSuccess }: ModalProps) {
       return;
     }
 
+    if (mode === "add" && file) {
+      const problem = validateImageFile(file);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+    }
+
+    submittingRef.current = true;
     try {
       if (mode === "add") {
         const formData = new FormData();
@@ -88,6 +102,8 @@ function HeroModal({ mode, image, onClose, onSuccess }: ModalProps) {
       onSuccess();
     } catch (err: any) {
       setError(err?.data?.message || "Something went wrong");
+    } finally {
+      submittingRef.current = false;
     }
   };
 
